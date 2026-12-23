@@ -185,7 +185,7 @@ input[type=range]{width:100%;accent-color:var(--koi);margin:0}
     </aside>
   </main>
 </div>
-<input type="file" id="file" accept="video/*" multiple hidden>
+<input type="file" id="file" accept="video/*,image/*" multiple hidden>
 
 <script>
 (function(){
@@ -198,7 +198,7 @@ input[type=range]{width:100%;accent-color:var(--koi);margin:0}
     ['blur','Blur','Shows the whole video and fills the empty space with a blurred copy of it.'],
     ['bars','Bars','Shows the whole video and fills the empty space with black.']];
   var st={rw:9,rh:16,mode:'fill',zoom:1,px:.5,py:.5,res:720,loaded:false,exporting:false,files:[],idx:0,outs:[],cur:'',dir:null};
-  var actx=null,adest=null,mon=null;
+  var actx=null,adest=null,mon=null,media=video;
 
   function opt(parent,label,fn,pressed,g){
     var b=document.createElement('button');b.type='button';b.className='opt';
@@ -213,8 +213,8 @@ input[type=range]{width:100%;accent-color:var(--koi);margin:0}
     [].forEach.call(document.querySelectorAll('.opt'),function(c){c.disabled=st.exporting});
   }
   function setRatio(w,h){st.rw=w;st.rh=h;$('cw').value=w;$('ch').value=h;sizeCanvas();renderChips()}
-  function outDims(){
-    var s=st.res,w,h;
+  function outDims(sv){
+    var s=sv||st.res,w,h;
     if(st.rw>=st.rh){h=s;w=Math.round(s*st.rw/st.rh)}else{w=s;h=Math.round(s*st.rh/st.rw)}
     var mx=Math.max(w,h);if(mx>3840){var k=3840/mx;w=Math.round(w*k);h=Math.round(h*k)}
     return [w-w%2,h-h%2];
@@ -231,30 +231,33 @@ input[type=range]{width:100%;accent-color:var(--koi);margin:0}
   $('res').onchange=function(){st.res=parseInt(this.value,10);sizeCanvas()};
 
   function place(w,h,cover){
-    var vw=video.videoWidth,vh=video.videoHeight;
+    var vw=mw(),vh=mh();
     var base=cover?Math.max(w/vw,h/vh):Math.min(w/vw,h/vh);
     var s=base*st.zoom,dw=vw*s,dh=vh*s;
     return [(w-dw)*st.px,(h-dh)*st.py,dw,dh];
   }
-  function draw(){
-    var w=cv.width,h=cv.height;
+  function ready(){return media===video?video.readyState>=2:(media.complete&&media.naturalWidth>0)}
+  function mw(){return media===video?video.videoWidth:media.naturalWidth}
+  function mh(){return media===video?video.videoHeight:media.naturalHeight}
+  function draw(){drawTo(ctx,cv.width,cv.height)}
+  function drawTo(ctx,w,h){
     ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);
-    if(!st.loaded||video.readyState<2)return;
+    if(!st.loaded||!ready())return;
     if(st.mode==='fill'){
-      var p=place(w,h,true);ctx.drawImage(video,p[0],p[1],p[2],p[3]);
+      var p=place(w,h,true);ctx.drawImage(media,p[0],p[1],p[2],p[3]);
     }else{
       if(st.mode==='blur'){
         var b=place(w,h,true);
         ctx.save();ctx.filter='blur('+Math.round(w/40)+'px) brightness(.7)';
-        ctx.drawImage(video,b[0]-w*.05,b[1]-h*.05,b[2]+w*.1,b[3]+h*.1);ctx.restore();
+        ctx.drawImage(media,b[0]-w*.05,b[1]-h*.05,b[2]+w*.1,b[3]+h*.1);ctx.restore();
       }
-      var f=place(w,h,false);ctx.drawImage(video,f[0],f[1],f[2],f[3]);
+      var f=place(w,h,false);ctx.drawImage(media,f[0],f[1],f[2],f[3]);
     }
   }
   function fmt(t){t=Math.max(0,t||0);var m=Math.floor(t/60),s=Math.floor(t%60);return m+':'+(s<10?'0':'')+s}
   function loop(){
     draw();
-    if(st.loaded&&video.duration){
+    if(st.loaded&&media===video&&video.duration){
       if(!st.seeking)$('seek').value=Math.round(video.currentTime/video.duration*1000);
       $('time').textContent=fmt(video.currentTime)+' / '+fmt(video.duration);
       if(st.exporting)$('export').textContent='Exporting '+(st.cur?st.cur+' · ':'')+Math.round(video.currentTime/video.duration*100)+'%';
@@ -264,7 +267,7 @@ input[type=range]{width:100%;accent-color:var(--koi);margin:0}
 
   function ui(){
     var n=st.files.length;
-    $('drop').hidden=n>0;cv.hidden=!n;$('hint').hidden=!n;$('bar').hidden=!n;$('qbar').hidden=!n;
+    $('drop').hidden=n>0;cv.hidden=!n;$('hint').hidden=!n;$('bar').hidden=!n||!!(st.files[st.idx]&&st.files[st.idx].img);$('qbar').hidden=!n;
     $('export').disabled=!n||st.exporting;
     if(!st.exporting)$('export').textContent=n>1?'Export all ('+n+')':'Export video';
     $('one').hidden=n<2;$('one').disabled=st.exporting;
@@ -276,6 +279,13 @@ input[type=range]{width:100%;accent-color:var(--koi);margin:0}
   function loadAt(i){
     return new Promise(function(res){
       st.idx=i;st.loaded=false;
+      if(st.files[i].img){
+        video.pause();var im=new Image();
+        im.onload=function(){media=im;st.loaded=true;sizeCanvas();ui();res()};
+        im.onerror=function(){alert('“'+st.files[i].name+'” couldn’t be read as a video. Try an MP4 or WebM file.');res()};
+        im.src=st.files[i].url;ui();return;
+      }
+      media=video;
       video.onloadedmetadata=function(){
         video.onloadedmetadata=null;st.loaded=true;sizeCanvas();
         video.onseeked=function(){video.onseeked=null;res()};
@@ -286,10 +296,10 @@ input[type=range]{width:100%;accent-color:var(--koi);margin:0}
     });
   }
   function addFiles(list){
-    var fs=[].filter.call(list,function(f){return f.type.indexOf('video')===0});
+    var fs=[].filter.call(list,function(f){return f.type.indexOf('video')===0||f.type.indexOf('image/')===0});
     if(!fs.length)return;
     var first=!st.files.length;
-    fs.forEach(function(f){st.files.push({name:f.name,base:f.name.replace(/\.[^.]+$/,''),url:URL.createObjectURL(f)})});
+    fs.forEach(function(f){st.files.push({name:f.name,base:f.name.replace(/\.[^.]+$/,''),url:URL.createObjectURL(f),img:f.type.indexOf('image/')===0,mime:f.type})});
     if(first){$('result').hidden=true;loadAt(0)}else ui();
   }
   $('file').onchange=function(){addFiles(this.files);this.value=''};
@@ -308,14 +318,14 @@ input[type=range]{width:100%;accent-color:var(--koi);margin:0}
     loadAt(Math.min(st.idx,st.files.length-1));
   };
 
-  function toggle(){if(st.exporting)return;if(video.paused){video.muted=false;video.play()}else video.pause()}
+  function toggle(){if(st.exporting||media!==video)return;if(video.paused){video.muted=false;video.play()}else video.pause()}
   $('play').onclick=toggle;
   /* drag the video to reposition it; wheel or pinch to zoom; a plain click plays or pauses */
   var ptrs={},drag=null,pinch=0,moved=0,lastTap=0;
   function dismissHint(){$('hint').classList.add('off')}
   function scaleOf(){var r=cv.getBoundingClientRect();return Math.min(r.width/cv.width,r.height/cv.height)||1}
   function freeSpace(){
-    var w=cv.width,h=cv.height,vw=video.videoWidth,vh=video.videoHeight;
+    var w=cv.width,h=cv.height,vw=mw(),vh=mh();
     var b=st.mode==='fill'?Math.max(w/vw,h/vh):Math.min(w/vw,h/vh),k=b*st.zoom;
     return [w-vw*k,h-vh*k];
   }
@@ -411,8 +421,18 @@ input[type=range]{width:100%;accent-color:var(--koi);margin:0}
     }
     r.hidden=false;
   }
+  function exportImage(f){
+    return new Promise(function(resolve){
+      $('export').textContent='Exporting'+(st.cur?' '+st.cur:'');
+      var S=Math.max(st.res,Math.min(2160,Math.min(media.naturalWidth,media.naturalHeight)));
+      var d=outDims(S),oc=document.createElement('canvas');oc.width=d[0];oc.height=d[1];
+      drawTo(oc.getContext('2d'),d[0],d[1]);
+      var jpg=f.mime==='image/jpeg';
+      oc.toBlob(function(b){resolve({blob:b,ext:jpg?'jpg':'png'})},jpg?'image/jpeg':'image/png',.92);
+    });
+  }
   async function runExport(list){
-    if(!window.MediaRecorder){alert('Your browser can’t record video. Try a recent Chrome, Edge, Firefox or Safari.');return}
+    if(!window.MediaRecorder&&list.some(function(i){return !st.files[i].img})){alert('Your browser can’t record video. Try a recent Chrome, Edge, Firefox or Safari.');return}
     var back=st.idx;
     st.outs.forEach(function(o){if(o.url)URL.revokeObjectURL(o.url)});st.outs=[];st.saveFailed=false;
     $('result').hidden=true;video.pause();lock(true);
@@ -420,7 +440,7 @@ input[type=range]{width:100%;accent-color:var(--koi);margin:0}
       for(var k=0;k<list.length;k++){
         st.cur=list.length>1?(k+1)+'/'+list.length:'';
         await loadAt(list[k]);
-        var o=await record();
+        var o=st.files[list[k]].img?await exportImage(st.files[list[k]]):await record();
         var name=st.files[list[k]].base+'-'+st.rw+'x'+st.rh+'.'+o.ext;if(st.dir){try{var fh=await st.dir.getFileHandle(name,{create:true});var w=await fh.createWritable();await w.write(o.blob);await w.close();st.outs.push({saved:true});continue}catch(e){st.saveFailed=true}}var url=URL.createObjectURL(o.blob),a=document.createElement('a');
         a.href=url;a.download=name;
         a.textContent=a.download+' ('+(o.blob.size/1048576).toFixed(1)+' MB)';
